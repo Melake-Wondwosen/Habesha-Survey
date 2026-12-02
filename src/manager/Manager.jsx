@@ -1,3 +1,4 @@
+import { ROLE_LABEL } from '../roles'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { managerData } from '../api'
@@ -97,7 +98,7 @@ export default function Manager() {
           <div className="flex items-center gap-2 min-[380px]:gap-3">
             <Emblem className="w-11 h-11 shrink-0" />
             <div className="flex-1 min-w-0">
-              <p className="text-xs uppercase tracking-wider text-gold truncate">{data?.division ? `Manager · ${data.division}` : user.role === 'admin' ? 'Manager view · All divisions' : 'Manager'}</p>
+              <p className="text-xs uppercase tracking-wider text-gold truncate">{`${user.role === 'admin' ? 'Manager view' : ROLE_LABEL[user.role] || 'Manager'} · ${data?.division || (data ? 'All divisions' : '…')}`}</p>
               <p className="font-serif text-lg truncate">{user.name}</p>
             </div>
             {user.role === 'admin' && (
@@ -141,7 +142,7 @@ export default function Manager() {
             <MarketShare share={share} />
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 stagger">
-              <Tile i={0} label="Online now" value={online} sub={`of ${team.length} BAs`} live />
+              <Tile i={0} label="Online now" value={online} sub={`of ${team.length} BEs`} live />
               <Tile i={1} label="Active today" value={activeToday} />
               <Tile i={2} label="Surveys" value={data.surveys.length} />
               <Tile i={3} label="Outlets" value={outlets} />
@@ -159,7 +160,7 @@ export default function Manager() {
                   {team.map((ba) => (
                     <TeamRow key={ba.id} ba={ba} now={serverNow} selected={selected === ba.id} onClick={() => setSelected(selected === ba.id ? null : ba.id)} />
                   ))}
-                  {!team.length && <li className="px-4 py-6 text-sm text-ink/60">No BAs yet.</li>}
+                  {!team.length && <li className="px-4 py-6 text-sm text-ink/60">No BEs yet.</li>}
                 </ul>
               </section>
             </div>

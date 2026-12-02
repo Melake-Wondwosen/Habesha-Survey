@@ -1,5 +1,7 @@
 // Made-up data for demo builds only (vite --mode demo). Never shipped to BAs.
-import { BRANDS } from './config'
+import { brandsOf } from './questionnaire'
+
+const BRANDS = brandsOf()
 
 // Made-up divisions and agents for the demo analysis
 const DEMO_GEO = [
@@ -41,12 +43,12 @@ function build() {
       const when = ageDays === 0 ? start.getTime() + (8 + rnd() * Math.max(1, (now - start.getTime()) / 3.6e6 - 8)) * 3.6e6 : now - ageDays * 864e5 - rnd() * 8 * 3.6e6
       const sold = BRANDS.filter((b) => rnd() < (b.key === 'Other' ? 0.15 : 0.75))
       if (!sold.length) sold.push(BRANDS[0])
-      const vol = Object.fromEntries(sold.map((b) => [b.key, Math.round(weights[b.key] * (5 + rnd() * 40))]))
+      const vol = Object.fromEntries(sold.map((b) => [b.key, Math.round((weights[b.key] || 0.5) * (5 + rnd() * 40))]))
       const order = [...sold].sort((a, b) => vol[b.key] - vol[a.key])
       const known = rnd() < 0.7
       const row = {
         id: `SRV-${Math.round(when)}-${i}${v}`, date: new Date(Math.min(when, now - 60000)).toISOString(), baId: bas[o.ba].id, baName: bas[o.ba].name,
-        outletId: o.id, outletName: o.name, division: o.division, agent: o.agent, parentTerritory: o.parentTerritory, territory: o.territory, city: '', otherBrandName: '', reason: '', reasonOther: '',
+        outletId: o.id, outletName: o.name, area: o.territory.replace('Addis Ababa ', ''), division: o.division, agent: o.agent, parentTerritory: o.parentTerritory, territory: o.territory, skipped: '',
         lat: o.lat, lng: o.lng, accuracy: 10 + Math.round(rnd() * 25),
         posm: rnd() < 0.62 ? 'Yes' : 'No',
       }
@@ -58,7 +60,6 @@ function build() {
         row['rank' + b.key] = r < 0 ? '' : r + 1
         row['crates' + b.key] = r < 0 || !known || (rnd() < 0.08) ? '' : vol[b.key]
       })
-      if (row.rankOther !== '') row.otherBrandName = pick(['Walia', 'Zebidar', 'Raya'])
       surveys.push(row)
     }
   })
@@ -86,10 +87,21 @@ function build() {
   return { bas, presence, surveys, track, flags }
 }
 
-function demoManagerData(from) {
+function demoManagerData(from, role) {
   cache = cache || build()
-  return { ok: true, serverTime: new Date().toISOString(), ...cache, surveys: cache.surveys.filter((s) => !from || s.date >= from), notes: demoNotes('manager') }
+  // RTMs and divisional managers see their own division only
+  const division = role === 'manager' || role === 'rtm' ? 'North Addis' : ''
+  const surveys = cache.surveys.filter((s) => (!from || s.date >= from) && (!division || s.division === division))
+  const mine = new Set(surveys.map((s) => s.baId))
+  const keep = (x) => !division || mine.has(x.baId || x.id)
+  return { ok: true, serverTime: new Date().toISOString(), division, bas: cache.bas.filter(keep), presence: cache.presence.filter(keep), track: cache.track.filter(keep), flags: cache.flags.filter(keep), surveys, notes: demoNotes('manager') }
 }
+
+function demoQuestions() {
+  try { return JSON.parse(localStorage.getItem('survey_demo_questions')) || { version: '1', rows: [] } } catch { return { version: '1', rows: [] } }
+}
+let demoId = null // ID photos saved in this demo session
+let demoRole = 'ba'
 
 // Stand-in backend for demo builds. Changes live in memory until reload.
 let admin = null
@@ -108,8 +120,10 @@ function adminState() {
   outlets.push({ key: 'OUT-REQ1', outletId: '', outletName: 'Tsehay Lounge', status: 'pending', requestedBy: 'BA-03', requestedByName: NAMES[2], lat: 9.0, lng: 38.8, createdAt: new Date(Date.now() - 3 * 3.6e6).toISOString() })
   admin = {
     users: [
-      ...cache.bas.map((b) => ({ ...b, role: 'ba', active: true, lastSeen: cache.presence.find((p) => p.baId === b.id)?.lastSeen || '' })),
-      { id: 'M-01', name: 'Demo Manager', username: 'manager', role: 'manager', active: true },
+      ...cache.bas.map((b, i) => ({ ...b, role: 'ba', active: true, region: i % 2 ? 'South Addis' : 'North Addis', hasId: i % 3 !== 2, idUpdatedAt: i % 3 !== 2 ? new Date(Date.now() - (i + 1) * 864e5).toISOString() : '', lastSeen: cache.presence.find((p) => p.baId === b.id)?.lastSeen || '' })),
+      { id: 'R-01', name: 'Demo RTM', username: 'rtm', role: 'rtm', region: 'North Addis', active: true },
+      { id: 'M-01', name: 'Demo Divisional', username: 'manager', role: 'manager', region: 'North Addis', active: true },
+      { id: 'N-01', name: 'Demo National', username: 'national', role: 'national', active: true },
       { id: 'A-01', name: 'Demo Admin', username: 'admin', role: 'admin', active: true },
     ],
     outlets,
@@ -131,16 +145,19 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 export async function demoCall(action, p) {
   await wait(350)
   const a = adminState()
-  const role = /admin/i.test(p.username || '') ? 'admin' : /manager|melake/i.test(p.username || '') ? 'manager' : 'ba'
+  const u = String(p.username || '')
+  const role = /admin/i.test(u) ? 'admin' : /national/i.test(u) ? 'national' : /rtm|trade/i.test(u) ? 'rtm' : /manager|melake/i.test(u) ? 'manager' : 'ba'
   switch (action) {
     case 'surveyLogin': {
       if (p.need && p.need !== role) throw new Error('This account is not an admin account. (Demo: use a username containing "admin".)')
-      const name = p.username.trim() || 'Demo BA'
-      return { ok: true, user: { id: role === 'ba' ? 'BA-01' : role === 'admin' ? 'A-01' : 'M-01', name, username: name, role, token: 'demo' } }
+      const name = u.trim() || 'Demo BE'
+      demoRole = role
+      const id = { ba: 'BA-01', rtm: 'R-01', manager: 'M-01', national: 'N-01', admin: 'A-01' }[role]
+      return { ok: true, user: { id, name, username: name, role, region: role === 'rtm' || role === 'manager' ? 'North Addis' : '', hasId: role !== 'ba' || !!demoId, token: 'demo' } }
     }
     case 'ping':
     case 'notifications':
-      return { ok: true, notes: demoNotes('ba'), outletsVersion: String(a.ver || 1) }
+      return { ok: true, notes: demoNotes('ba'), outletsVersion: String(a.ver || 1), questionsVersion: demoQuestions().version, hasId: !!demoId }
     case 'outletPack': {
       const dict = ['North Addis', 'Demo Agent plc', 'Addis Ababa Gullele', 'Addis Ababa Aware']
       const rows = a.outlets.filter((o) => o.status === 'active' && o.outletId).map((o) => [o.outletId, o.outletName, 0, 1, 2, 3])
@@ -156,13 +173,13 @@ export async function demoCall(action, p) {
     case 'outlets':
       return { ok: true, version: String(a.ver || 1), list: a.outlets.filter((o) => o.status === 'active').map((o) => [o.outletId, o.outletName, o.lat ?? '', o.lng ?? '']) }
     case 'managerData':
-      return demoManagerData(p.from)
+      return demoManagerData(p.from, demoRole)
     case 'adminData':
       return { ok: true, serverTime: new Date().toISOString(), users: a.users, outlets: a.outlets, flags: cache.flags.map((f, i) => ({ id: f.id || 'F' + i, status: 'open', ...f })), notices: a.notices, notes: demoNotes('admin') }
     case 'saveUser': {
-      const u = p.user
       const i = a.users.findIndex((x) => x.id === u.originalId)
-      const row = { id: u.id || u.username, name: u.name, username: u.username, role: u.role, active: u.active !== false }
+      const u = p.user
+      const row = { id: u.id || u.username, name: u.name, username: u.username, role: u.role, region: u.role === 'national' || u.role === 'admin' ? '' : u.region || '', active: u.active !== false }
       if (i > -1) a.users[i] = { ...a.users[i], ...row }
       else a.users.push(row)
       return { ok: true }
@@ -193,6 +210,34 @@ export async function demoCall(action, p) {
       return { ok: true }
     case 'flag':
       return { ok: true }
+    case 'saveIdPhotos':
+      if (!navigator.onLine) throw new Error('No connection. Could not reach the server.')
+      demoId = { front: p.front, back: p.back, updatedAt: new Date().toISOString() }
+      return { ok: true, idUpdatedAt: demoId.updatedAt }
+    case 'idPhotos': {
+      const card = (bg, label) => 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" rx="24" fill="${bg}"/><text x="40" y="80" font-family="sans-serif" font-size="34" fill="#fff">Demo ID card</text><text x="40" y="140" font-family="sans-serif" font-size="26" fill="#fff">${label}</text></svg>`)
+      if (p.userId === 'BA-01' && demoId) return { ok: true, front: demoId.front, back: demoId.back, updatedAt: demoId.updatedAt }
+      const user = a.users.find((x) => x.id === p.userId)
+      if (!user?.hasId) return { ok: true, front: '', back: '', updatedAt: '' }
+      return { ok: true, front: card('#7a1f1f', user.name + ' · front'), back: card('#3a2a1a', user.name + ' · back'), updatedAt: user.idUpdatedAt }
+    }
+    case 'questionnaire': {
+      const q = demoQuestions()
+      if (p.version && p.version === q.version) return { ok: true, same: true, version: q.version }
+      return { ok: true, version: q.version, rows: q.rows }
+    }
+    case 'saveQuestion':
+    case 'saveQuestions': {
+      const q = demoQuestions()
+      ;(p.questions || [p.question]).forEach((row) => {
+        const i = q.rows.findIndex((r) => r.key === row.key)
+        if (i > -1) q.rows[i] = { ...q.rows[i], ...row }
+        else q.rows.push({ ...row })
+      })
+      q.version = String(Date.now())
+      try { localStorage.setItem('survey_demo_questions', JSON.stringify(q)) } catch { /* full */ }
+      return { ok: true }
+    }
   }
   throw new Error('Not available in the demo.')
 }

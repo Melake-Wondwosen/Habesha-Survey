@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { importOutlets, resolveFlag, saveOutlet, saveUser, sendNotice } from '../api'
+import { fetchIdPhotos, importOutlets, resolveFlag, saveOutlet, saveUser, sendNotice } from '../api'
+import { MANAGER_ROLES, ROLE_LABEL, ROLE_SHORT } from '../roles'
 import { getUser } from '../storage'
 import { Button, Field, Notice, Segmented, Sheet, Spinner, inputClass } from '../components/ui'
 
@@ -71,7 +72,6 @@ function useSave(reload, say, onClose) {
 
 /* ---------- users ---------- */
 
-const ROLE_LABEL = { ba: 'BA', manager: 'Manager', admin: 'Admin' }
 
 export function UsersTab({ data, reload, say }) {
   const [q, setQ] = useState('')
@@ -85,8 +85,8 @@ export function UsersTab({ data, reload, say }) {
     <>
       <Summary
         items={[
-          { label: 'BAs', value: users.filter((u) => u.role === 'ba' && u.active).length },
-          { label: 'Managers', value: users.filter((u) => u.role === 'manager' && u.active).length },
+          { label: 'BEs', value: users.filter((u) => u.role === 'ba' && u.active).length },
+          { label: 'Managers and RTMs', value: users.filter((u) => MANAGER_ROLES.includes(u.role) && u.active).length },
           { label: 'Admins', value: users.filter((u) => u.role === 'admin' && u.active).length },
           { label: 'Blocked', value: users.filter((u) => !u.active).length },
         ]}
@@ -113,7 +113,8 @@ export function UsersTab({ data, reload, say }) {
                 </span>
               </span>
               <span className="flex flex-col sm:flex-row items-end sm:items-center gap-1">
-                <Chip tone={u.role === 'admin' ? 'dark' : u.role === 'manager' ? 'gold' : 'plain'}>{ROLE_LABEL[u.role]}</Chip>
+                <Chip tone={u.role === 'admin' ? 'dark' : MANAGER_ROLES.includes(u.role) ? 'gold' : 'plain'}>{ROLE_SHORT[u.role] || u.role}</Chip>
+                {u.role === 'ba' && u.active && !u.hasId && <Chip tone="red">No ID</Chip>}
                 {!u.active && <Chip tone="red">Blocked</Chip>}
               </span>
             </button>
@@ -167,15 +168,21 @@ function UserSheet({ user, divisions, reload, say, onClose }) {
           value={f.role}
           onChange={(role) => !self && setF({ ...f, role })}
           options={[
-            { value: 'ba', label: 'BA' },
-            { value: 'manager', label: 'Manager' },
+            { value: 'ba', label: 'BE' },
+            { value: 'rtm', label: 'RTM' },
+            { value: 'manager', label: 'Divisional' },
+            { value: 'national', label: 'National' },
             { value: 'admin', label: 'Admin' },
           ]}
         />
+        <p className="text-xs text-ink/55 mt-1.5">{ROLE_INFO[f.role]}</p>
       </Field>
-      <Field label="Division" hint={f.role === 'manager' ? 'The manager sees only this division. Leave blank to see all.' : f.role === 'ba' ? 'Sets the outlets on the BA\'s phone and which manager sees them.' : undefined}>
-        <select className={inputClass} value={f.region} onChange={put('region')}>
-          <option value="">{f.role === 'manager' ? 'All divisions' : 'None'}</option>
+      <Field
+        label={f.role === 'rtm' ? 'Region (division)' : 'Division'}
+        hint={f.role === 'rtm' || f.role === 'manager' ? 'They see only the BEs and outlets of this division.' : f.role === 'ba' ? 'Sets the outlets on the BE\'s phone and which managers see them.' : f.role === 'national' ? 'National managers see every division.' : undefined}
+      >
+        <select className={inputClass} value={f.region} onChange={put('region')} disabled={f.role === 'national' || f.role === 'admin'}>
+          <option value="">{f.role === 'national' || f.role === 'admin' ? 'All divisions' : 'None'}</option>
           {[...new Set([...divisions, ...(f.region ? [f.region] : [])])].map((d) => (
             <option key={d} value={d}>
               {d}
@@ -192,8 +199,57 @@ function UserSheet({ user, divisions, reload, say, onClose }) {
           <Toggle on={f.active} onChange={(active) => setF({ ...f, active })} />
         </label>
       )}
+      {user && user.role === 'ba' && <IdCard user={user} />}
       {error && <Notice>{error}</Notice>}
     </Sheet>
+  )
+}
+
+const ROLE_INFO = {
+  ba: 'Brand Executive. Does the outlet surveys on the phone.',
+  rtm: 'Regional Trade Marketing Manager. Sees the BEs and surveys of their region.',
+  manager: 'Divisional manager. Sees the BEs and surveys of their division.',
+  national: 'National manager. Sees every division.',
+  admin: 'Runs users, outlets, questions and analysis.',
+}
+
+// A BE's ID card photos. Loaded only when the admin asks, and never stored on the device.
+function IdCard({ user }) {
+  const [state, setState] = useState({ busy: false, error: '', front: '', back: '', at: '' })
+  async function load() {
+    setState((s) => ({ ...s, busy: true, error: '' }))
+    try {
+      const d = await fetchIdPhotos(user.id)
+      setState({ busy: false, error: '', front: d.front || '', back: d.back || '', at: d.updatedAt || '' })
+    } catch (err) {
+      setState((s) => ({ ...s, busy: false, error: err.message }))
+    }
+  }
+  return (
+    <div className="rounded-2xl bg-white border border-ink/10 px-4 py-3">
+      <div className="flex items-center justify-between gap-3">
+        <span>
+          <span className="block font-semibold">ID card</span>
+          <span className="block text-xs text-ink/55">{user.hasId ? `Front and back on file${user.idUpdatedAt ? ` · ${when(user.idUpdatedAt)}` : ''}` : 'Not added yet. The BE is asked on their home screen.'}</span>
+        </span>
+        {user.hasId && !state.front && (
+          <button type="button" onClick={load} disabled={state.busy} className="shrink-0 h-10 px-4 rounded-full border border-ink/15 text-sm font-semibold hover:border-gold">
+            {state.busy ? <Spinner /> : 'View'}
+          </button>
+        )}
+      </div>
+      {state.error && <p className="text-sm text-gold-dark mt-2">{state.error}</p>}
+      {state.front && (
+        <div className="grid grid-cols-2 gap-2 mt-3">
+          {[['Front', state.front], ['Back', state.back]].map(([label, src]) => (
+            <a key={label} href={src} target="_blank" rel="noreferrer" className="block">
+              <img src={src} alt={`${user.name} ID ${label.toLowerCase()}`} className="w-full aspect-[1.586] object-cover rounded-xl border border-ink/10" />
+              <span className="block text-xs text-ink/55 mt-1">{label}</span>
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -565,7 +621,7 @@ export function FlagsTab({ data, reload, say }) {
 
 /* ---------- messages ---------- */
 
-const AUDIENCE = { all: 'Everyone', ba: 'All BAs', manager: 'Managers', admin: 'Admins' }
+const AUDIENCE = { all: 'Everyone', ba: 'All BEs', manager: 'Managers and RTMs', admin: 'Admins' }
 
 export function MessagesTab({ data, reload, say }) {
   const [audience, setAudience] = useState('ba')
@@ -604,7 +660,7 @@ export function MessagesTab({ data, reload, say }) {
             value={audience}
             onChange={setAudience}
             options={[
-              { value: 'ba', label: 'BAs' },
+              { value: 'ba', label: 'BEs' },
               { value: 'manager', label: 'Managers' },
               { value: 'all', label: 'All' },
               { value: 'one', label: 'One' },
@@ -618,7 +674,7 @@ export function MessagesTab({ data, reload, say }) {
                 <option value="">Choose…</option>
                 {people.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} ({ROLE_LABEL[p.role]})
+                    {p.name} ({ROLE_LABEL[p.role] || p.role})
                   </option>
                 ))}
               </select>

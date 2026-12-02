@@ -78,7 +78,7 @@ export default function MapView({ team, surveys, selectedId, onSelect, now }) {
     }
   }, [team, surveys, selectedId, now])
 
-  // Fly to a BA picked from the list
+  // Fly to a BE picked from the list
   useEffect(() => {
     const sel = team.find((b) => b.id === selectedId)
     if (!sel) return

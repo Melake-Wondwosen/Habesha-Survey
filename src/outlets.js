@@ -129,8 +129,9 @@ export function localOutlet(id) {
   const r = index().get(normOutletId(id))
   if (!r) return null
   const d = pack.dict
-  return { outletId: r[0], outletName: r[1], division: d[r[2]] || '', agent: d[r[3]] || '', parentTerritory: d[r[4]] || '', territory: d[r[5]] || '' }
+  return { outletId: r[0], outletName: r[1], division: d[r[2]] || '', agent: d[r[3]] || '', parentTerritory: d[r[4]] || '', territory: d[r[5]] || '', area: d[r[6]] || '' }
 }
+export const packCount = () => loadPack()?.rows?.length || 0
 
 export const hasPack = () => (loadPack()?.rows?.length || 0) > 0
 
@@ -139,7 +140,8 @@ let packSync = null
 // it's over a day old.
 export function syncPack(serverVersion) {
   const cur = loadPack()
-  const fresh = cur && Date.now() - cur.at < PACK_MAX_AGE
+  // An empty list is never treated as fresh, so outlets added later come down straight away
+  const fresh = cur && cur.rows?.length > 0 && Date.now() - cur.at < PACK_MAX_AGE
   if (cur && (serverVersion ? cur.version.split('|')[0] === serverVersion : fresh)) return Promise.resolve(false)
   if (packSync) return packSync
   packSync = fetchOutletPack(cur?.version)

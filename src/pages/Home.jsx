@@ -3,10 +3,12 @@ import { useNavigate } from 'react-router'
 import { flushQueue, notifications } from '../api'
 import { locationMessage, onLocation } from '../location'
 import { addLocalNote, clearNotesMemory, setServerNotes } from '../notes'
-import { clearPack, syncOutlets, syncPack } from '../outlets'
+import { clearPack, packCount, syncOutlets, syncPack } from '../outlets'
+import { syncQuestions } from '../questions'
 import { setActivity, stopPresence } from '../presence'
-import { clearDraft, clearUser, getDoneCounts, getDraft, getLastSync, getQueue, getQueueWhy, getUser, setLastSync } from '../storage'
+import { clearDraft, clearUser, getDoneCounts, getDraft, getLastSync, getQueue, getQueueWhy, getUser, setLastSync, setUser } from '../storage'
 import Bell from '../components/Bell'
+import IdPhotos from '../components/IdPhotos'
 import { Button, Emblem, Notice, Pattern, Sheet, SignOutButton } from '../components/ui'
 
 const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -23,6 +25,9 @@ export default function Home() {
   const [syncing, setSyncing] = useState(false)
   const [result, setResult] = useState(null)
   const [locError, setLocError] = useState(null)
+  const [hasId, setHasId] = useState(() => !!getUser()?.hasId)
+  const [idOpen, setIdOpen] = useState(false)
+  const [outletCount, setOutletCount] = useState(packCount)
 
   useEffect(() => {
     setActivity('On home screen')
@@ -35,7 +40,8 @@ export default function Home() {
     if (syncing) return
     setSyncing(true)
     if (!quiet) setResult(null)
-    syncPack()
+    syncPack().then(() => setOutletCount(packCount()))
+    syncQuestions()
     const flush = await flushQueue()
     setPending(flush.left)
     setWhy(flush.why)
@@ -44,6 +50,12 @@ export default function Home() {
       await syncOutlets(undefined, true)
       const d = await notifications()
       setServerNotes(d.notes)
+      // The server says whether the ID photos are on file (an admin may have cleared them)
+      if (typeof d.hasId === 'boolean') {
+        const u = getUser()
+        if (u && u.hasId !== d.hasId) setUser({ ...u, hasId: d.hasId })
+        setHasId(d.hasId)
+      }
     } catch {
       online = false
     }
@@ -62,6 +74,9 @@ export default function Home() {
     }
     setSyncing(false)
   }
+
+  // The ID card photos come first; after that the survey opens straight away
+  const startSurvey = () => (hasId ? navigate('/survey') : setIdOpen(true))
 
   function signOut() {
     stopPresence('Signed out')
@@ -97,14 +112,33 @@ export default function Home() {
           </div>
         )}
 
+        {!hasId && (
+          <section style={{ '--i': 1 }} className="mt-5 rounded-2xl border border-gold bg-gold/[0.06] p-4 flex items-center gap-3">
+            <span className="w-11 h-11 shrink-0 rounded-full gold-gradient text-ink flex items-center justify-center">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="5" width="18" height="14" rx="2" />
+                <circle cx="9" cy="11" r="2.2" />
+                <path d="M5.8 16c.6-1.6 1.8-2.4 3.2-2.4s2.6.8 3.2 2.4M14.5 10h4M14.5 13.5h3" />
+              </svg>
+            </span>
+            <span className="flex-1 min-w-0">
+              <span className="block font-semibold">Add your ID card</span>
+              <span className="block text-xs text-ink/60">A photo of the front and the back, before your first survey</span>
+            </span>
+            <button type="button" onClick={() => setIdOpen(true)} className="btn-hover shrink-0 h-11 px-4 rounded-full bg-ink text-paper text-sm font-semibold">
+              Add
+            </button>
+          </section>
+        )}
+
         <div style={{ '--i': 2 }}>
           {draft ? (
             <>
-              <Button variant="gold" className="mt-6 min-h-[64px] text-lg" onClick={() => navigate('/survey')}>
+              <Button variant="gold" className="mt-6 min-h-[64px] text-lg" onClick={startSurvey}>
                 <span className="flex flex-col items-center leading-tight py-1">
                   <span>Continue survey</span>
                   <span className="text-sm font-normal opacity-75 mt-0.5">
-                    {draft.data?.outletId ? `${draft.data.outletName || 'Outlet'} (${draft.data.outletId}) · ` : ''}Step {(draft.step ?? 0) + 1} of 4
+                    {draft.data?.outletId ? `${draft.data.outletName || 'Outlet'} (${draft.data.outletId}) · ` : ''}{draft.where || 'In progress'}
                   </span>
                 </span>
               </Button>
@@ -113,7 +147,7 @@ export default function Home() {
               </Button>
             </>
           ) : (
-            <Button variant="gold" className="mt-6 min-h-[64px] text-lg" onClick={() => navigate('/survey')}>
+            <Button variant="gold" className="mt-6 min-h-[64px] text-lg" onClick={startSurvey}>
               Start a survey
             </Button>
           )}
@@ -131,7 +165,8 @@ export default function Home() {
                   onClick={() => {
                     clearDraft()
                     setDraftState(null)
-                    navigate('/survey')
+                    setConfirmNew(false)
+                    startSurvey()
                   }}
                 >
                   Start new
@@ -179,7 +214,28 @@ export default function Home() {
           </Notice>
         )}
         {!result && pending > 0 && why && <Notice className="mt-3">{why}</Notice>}
+
+        <div className="mt-4 flex items-center justify-between gap-3 text-xs text-ink/55 px-1">
+          <span>{outletCount ? `${outletCount.toLocaleString()} outlets on this phone` : syncing ? 'Downloading the outlet list…' : 'Outlet list not on this phone yet. Sync with signal.'}</span>
+          {hasId && (
+            <button type="button" onClick={() => setIdOpen(true)} className="shrink-0 font-semibold text-gold-dark underline underline-offset-4 min-h-[36px]">
+              Update ID photos
+            </button>
+          )}
+        </div>
       </div>
+
+      {idOpen && (
+        <IdPhotos
+          required={!hasId}
+          onClose={() => setIdOpen(false)}
+          onDone={() => {
+            setHasId(true)
+            setIdOpen(false)
+            addLocalNote('ID photos saved')
+          }}
+        />
+      )}
 
       <Pattern className="opacity-60 px-8 pb-2 anim-fade" />
     </main>

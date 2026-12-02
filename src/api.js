@@ -63,14 +63,19 @@ export function deviceLabel() {
   return (m ? m[1] || m[0] : ua).slice(0, 80)
 }
 
+const KNOWN_ROLES = ['ba', 'rtm', 'manager', 'national', 'admin']
+function sessionUser(user) {
+  const role = KNOWN_ROLES.includes(user.role) ? user.role : 'ba'
+  return { id: String(user.id), name: String(user.name), username: String(user.username), role, region: String(user.region || ''), hasId: !!user.hasId, token: user.token }
+}
+
 // `need` = 'admin' on the admin sign-in page, so other accounts are turned away there
 export async function login(username, password, location, need) {
   // Sign-in gets extra time: the first call after a quiet spell wakes Apps Script up
   const data = await post('surveyLogin', { username: username.trim(), password, location, device: deviceLabel(), need }, 45000)
   const user = data.user
   if (!user || !user.token) throw new Error('Sign-in worked but no session came back. Is Survey.gs deployed?')
-  const role = ['manager', 'admin'].includes(user.role) ? user.role : 'ba'
-  return { id: String(user.id), name: String(user.name), username: String(user.username), role, token: user.token }
+  return sessionUser(user)
 }
 
 // Sign-in from MELA: the ticket replaces the username and password.
@@ -78,8 +83,7 @@ export async function melaLogin(ticket, location) {
   const data = await post('melaSession', { ticket, location, device: deviceLabel() }, 45000)
   const user = data.user
   if (!user || !user.token) throw new Error('MELA sign-in worked but no session came back. Is Survey.gs updated?')
-  const role = ['manager', 'admin'].includes(user.role) ? user.role : 'ba'
-  return { id: String(user.id), name: String(user.name), username: String(user.username), role, token: user.token }
+  return sessionUser(user)
 }
 
 export const ping = (body) => post('ping', body)
@@ -89,6 +93,11 @@ export const requestOutlet = (req) => authed('requestOutlet', req)
 export const lookupOutlet = (outletId) => authed('lookupOutlet', { outletId })
 export const fetchOutletPack = (version) => authed('outletPack', { version })
 export const managerData = (from, trackFrom) => authed('managerData', { from, trackFrom })
+export const fetchQuestions = (version) => authed('questionnaire', { version })
+export const saveQuestions = (questions) => authed('saveQuestions', { questions })
+// BE ID card photos: JPEG data URLs, front and back
+export const saveIdPhotos = (front, back) => authed('saveIdPhotos', { front, back })
+export const fetchIdPhotos = (userId) => authed('idPhotos', { userId })
 export const adminData = () => authed('adminData')
 export const saveUser = (user) => authed('saveUser', { user })
 export const saveOutlet = (outlet) => authed('saveOutlet', { outlet })

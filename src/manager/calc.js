@@ -1,4 +1,5 @@
-import { BRANDS, JUMP_KMH, ONLINE_MS } from '../config'
+import { JUMP_KMH, ONLINE_MS } from '../config'
+import { brandsOf } from '../questionnaire'
 
 const num = (v) => (v === '' || v == null || isNaN(Number(v)) ? null : Number(v))
 const text = (v) => String(v ?? '').replace(/^'/, '')
@@ -29,15 +30,16 @@ export function latestPerOutlet(surveys) {
  * Average rank   = mean rank across outlets that sell the brand
  */
 export function marketShare(surveys) {
+  const brands = brandsOf()
   const outlets = latestPerOutlet(surveys)
   const complete = outlets.filter((s) => {
-    const sold = BRANDS.filter((b) => num(s['rank' + b.key]) != null)
+    const sold = brands.filter((b) => num(s['rank' + b.key]) != null)
     return sold.length > 0 && sold.every((b) => num(s['crates' + b.key]) != null) && sold.some((b) => num(s['crates' + b.key]) > 0)
   })
-  const totalCrates = complete.reduce((sum, s) => sum + BRANDS.reduce((a, b) => a + (num(s['crates' + b.key]) || 0), 0), 0)
+  const totalCrates = complete.reduce((sum, s) => sum + brands.reduce((a, b) => a + (num(s['crates' + b.key]) || 0), 0), 0)
   const n = outlets.length
 
-  const rows = BRANDS.map((b) => {
+  const rows = brands.map((b) => {
     const ranks = outlets.map((s) => num(s['rank' + b.key])).filter((r) => r != null)
     const crates = complete.reduce((a, s) => a + (num(s['crates' + b.key]) || 0), 0)
     return {
@@ -125,7 +127,7 @@ export function ago(fromMs, nowMs) {
 
 export const pct = (v) => (v == null ? '–' : `${(v * 100).toFixed(1)}%`)
 export const topBrand = (s) => {
-  const b = BRANDS.find((b) => num(s['rank' + b.key]) === 1)
+  const b = brandsOf().find((b) => num(s['rank' + b.key]) === 1)
   if (!b) return '–'
   return b.key === 'Other' && text(s.otherBrandName) ? text(s.otherBrandName) : b.label
 }

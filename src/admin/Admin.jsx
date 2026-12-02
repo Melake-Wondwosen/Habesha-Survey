@@ -7,6 +7,9 @@ import Bell from '../components/Bell'
 import { Emblem, Notice, SignOutButton } from '../components/ui'
 import { FlagsTab, MessagesTab, OutletsTab, RequestsTab, UsersTab } from './tabs'
 import Analysis from './Analysis'
+import QuestionsTab from './Questions'
+import { ExtractButton } from './Extract'
+import { syncQuestions } from '../questions'
 
 const TABS = [
   { key: 'analysis', label: 'Analysis' },
@@ -15,6 +18,7 @@ const TABS = [
   { key: 'requests', label: 'Requests' },
   { key: 'flags', label: 'Alerts' },
   { key: 'messages', label: 'Messages' },
+  { key: 'questions', label: 'Questions' },
 ]
 
 export default function Admin() {
@@ -34,6 +38,15 @@ export default function Admin() {
     } catch (err) {
       setError(err.message)
     }
+  }, [])
+
+  // Added or reworded questions show in the analysis too
+  const [, setQv] = useState(0)
+  useEffect(() => {
+    syncQuestions()
+    const on = () => setQv((n) => n + 1)
+    window.addEventListener('questions-changed', on)
+    return () => window.removeEventListener('questions-changed', on)
   }, [])
 
   useEffect(() => {
@@ -72,6 +85,7 @@ export default function Admin() {
               <p className="text-xs uppercase tracking-wider text-gold truncate">Admin</p>
               <p className="font-serif text-lg truncate">{user.name}</p>
             </div>
+            <ExtractButton />
             <Link to="/manager" className="btn-hover inline-flex items-center justify-center text-sm text-gold border border-gold/40 rounded-full w-10 sm:w-auto sm:px-4 h-10 shrink-0 hover:bg-gold hover:text-ink" aria-label="Manager view">
               <svg className="sm:hidden" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-7-6.2-7-12a7 7 0 1 1 14 0c0 5.8-7 12-7 12z" /><circle cx="12" cy="9" r="2.5" /></svg>
               <span className="hidden sm:inline">Manager view</span>
@@ -80,13 +94,13 @@ export default function Admin() {
             <SignOutButton onClick={signOut} />
           </div>
 
-          <nav className="relative mt-4 grid grid-cols-6">
+          <nav className="relative mt-4 grid grid-cols-7">
             {TABS.map((t) => (
               <button
                 key={t.key}
                 type="button"
                 onClick={() => setTab(t.key)}
-                className={`relative min-h-[46px] min-w-0 px-0.5 text-[11.5px] min-[380px]:text-[13px] sm:text-sm font-semibold transition-colors ${tab === t.key ? 'text-gold' : 'text-paper/60 hover:text-paper'}`}
+                className={`relative min-h-[46px] min-w-0 px-0.5 text-[10px] min-[400px]:text-[11.5px] min-[480px]:text-[13px] sm:text-sm font-semibold transition-colors ${tab === t.key ? 'text-gold' : 'text-paper/60 hover:text-paper'}`}
               >
                 <span className="relative">
                   {t.label}
@@ -117,6 +131,7 @@ export default function Admin() {
             {tab === 'requests' && <RequestsTab {...props} />}
             {tab === 'flags' && <FlagsTab {...props} />}
             {tab === 'messages' && <MessagesTab {...props} />}
+            {tab === 'questions' && <QuestionsTab say={say} />}
           </div>
         )}
       </div>

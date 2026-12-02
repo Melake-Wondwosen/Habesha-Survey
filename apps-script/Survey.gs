@@ -49,22 +49,45 @@ var LOGINS_SHEET = 'Logins';
 var FLAGS_SHEET = 'Flags';
 var OUTLETS_SHEET = 'Outlets';
 var NOTICES_SHEET = 'Notifications';
+// Questions the admin added, reworded or turned off from the app
+var QUESTIONS_SHEET = 'Questions';
 // Master outlet data. The BA types only the ID; everything else comes from here.
 var NATIONAL_SHEET = 'National Outlet';
+// Built-in answer columns, in sheet order. Keep the same as ANSWER_KEYS in
+// src/questionnaire.js: brand ranks (1 = sells most, blank = not sold), weekly
+// crates (blank = unknown), Habesha POSM Yes/No and one 1/0 column per piece.
 var SURVEY_BRANDS = ['BGI', 'Heineken', 'Dashen', 'Habesha', 'Anbesa', 'Kegna'];
-// Habesha visibility pieces. Each becomes a column: posmABSPoster, posmPaperPoster, ...
 var POSM_ITEMS = ['ABSPoster', 'PaperPoster', 'BottleCutout', 'Banner', 'TableCloth', 'LEDLight', 'Fridge'];
-var ROLES = ['ba', 'manager', 'admin'];
+var ANSWER_KEYS = SURVEY_BRANDS.map(function (b) { return 'rank' + b; })
+  .concat(SURVEY_BRANDS.map(function (b) { return 'crates' + b; }))
+  .concat(['posm'])
+  .concat(POSM_ITEMS.map(function (k) { return 'posm' + k; }));
+// Answers that are numbers; every other answer is text
+var NUMBER_ANSWER = /^(rank|crates)[A-Z0-9]|^posm[A-Z]/;
+// Role codes: ba = BE (Brand Executive), rtm = Regional Trade Marketing Manager,
+// manager = divisional manager, national = national manager, admin.
+var ROLES = ['ba', 'rtm', 'manager', 'national', 'admin'];
+// Everyone who opens the manager view. RTMs and divisional managers see their
+// own division (their region in Users); national managers and admins see all.
+var MANAGER_ROLES = ['rtm', 'manager', 'national'];
+// How each role is written in the Users tab when an admin sets it
+var ROLE_WORD = { ba: 'BE', rtm: 'RTM', manager: 'Divisional manager', national: 'National manager', admin: 'admin' };
+
+// Reads the role column, however it was typed
+function roleOf_(raw) {
+  var r = String(raw || '').trim().toLowerCase();
+  if (r.indexOf('admin') > -1) return 'admin';
+  if (r.indexOf('national') > -1) return 'national';
+  if (r === 'rtm' || r.indexOf('regional') > -1 || r.indexOf('trade marketing') > -1) return 'rtm';
+  if (r.indexOf('manager') > -1) return 'manager';
+  return 'ba';
+}
 // A survey further than this from its outlet's coordinates raises an alert
 var OUTLET_RANGE_M = 100;
 
-var SURVEY_HEADERS = ['id', 'date', 'baId', 'baName', 'outletId', 'outletName', 'division', 'agent', 'parentTerritory', 'territory', 'city']
-  .concat(SURVEY_BRANDS.map(function (b) { return 'rank' + b; }))
-  .concat(['otherBrandName'])
-  .concat(SURVEY_BRANDS.map(function (b) { return 'crates' + b; }))
-  .concat(['posm'])
-  .concat(POSM_ITEMS.map(function (k) { return 'posm' + k; }))
-  .concat(['reason', 'reasonOther', 'lat', 'lng', 'accuracy', 'distanceM', 'startedAt', 'startLat', 'startLng', 'startAccuracy']);
+var SURVEY_HEADERS = ['id', 'date', 'baId', 'baName', 'outletId', 'outletName', 'area', 'division', 'agent', 'parentTerritory', 'territory', 'skipped']
+  .concat(ANSWER_KEYS)
+  .concat(['lat', 'lng', 'accuracy', 'distanceM', 'startedAt', 'startLat', 'startLng', 'startAccuracy']);
 
 var SHEET_HEADERS = {
   Users: ['id', 'username', 'password', 'name', 'role', 'active'],
@@ -74,14 +97,24 @@ var SHEET_HEADERS = {
   Logins: ['date', 'baId', 'baName', 'role', 'lat', 'lng', 'accuracy', 'device'],
   Flags: ['id', 'date', 'baId', 'baName', 'type', 'detail', 'status', 'resolvedBy', 'resolvedAt'],
   Outlets: ['key', 'outletId', 'outletName', 'status', 'requestedBy', 'requestedByName', 'lat', 'lng', 'createdAt', 'updatedAt'],
-  Notifications: ['id', 'date', 'fromId', 'fromName', 'target', 'kind', 'title', 'body']
+  Notifications: ['id', 'date', 'fromId', 'fromName', 'target', 'kind', 'title', 'body'],
+  Questions: ['key', 'section', 'after', 'spec', 'columns', 'active', 'updatedAt', 'updatedBy']
 };
 
 // Columns that must stay text (stops "0012" becoming 12, keeps ISO dates as typed)
 var TEXT_COLS = ['id', 'username', 'password', 'name', 'active', 'key', 'date', 'baId', 'baName', 'outletId', 'outletName', 'otherBrandName', 'reason',
   'reasonOther', 'lastSeen', 'locTime', 'activity', 'device', 'detail', 'type', 'state', 'role', 'status',
   'requestedBy', 'requestedByName', 'createdAt', 'updatedAt', 'resolvedBy', 'resolvedAt',
-  'fromId', 'fromName', 'target', 'kind', 'title', 'body', 'division', 'agent', 'parentTerritory', 'territory', 'startedAt', 'posm'];
+  'fromId', 'fromName', 'target', 'kind', 'title', 'body', 'division', 'agent', 'parentTerritory', 'territory', 'startedAt', 'posm',
+  'spec', 'columns', 'section', 'after', 'updatedBy', 'area', 'skipped', 'region', 'idFront', 'idBack', 'idUpdatedAt'];
+
+// A column that must stay text: the fixed list, plus answers to added questions (except numbers)
+function textCol_(h) {
+  if (TEXT_COLS.indexOf(h) > -1) return true;
+  if (String(h).indexOf('_') < 1) return false;
+  var t = customTypes_()[h];
+  return !!t && t !== 'number';
+}
 
 function surveyJson_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
@@ -105,7 +138,12 @@ function surveyRoute_(body) {
     saveOutlet: surveySaveOutlet_,
     importOutlets: surveyImportOutlets_,
     resolveFlag: surveyResolveFlag_,
-    sendNotice: surveySendNotice_
+    sendNotice: surveySendNotice_,
+    questionnaire: surveyQuestionnaire_,
+    saveQuestion: surveySaveQuestion_,
+    saveQuestions: surveySaveQuestion_,
+    saveIdPhotos: surveySaveIdPhotos_,
+    idPhotos: surveyIdPhotos_
   };
   var fn = body && handlers[body.action];
   if (!fn) return null;
@@ -166,7 +204,8 @@ function usersTable_() {
   };
   var c = { user: col(['username', 'user', 'login']), pass: col(['password', 'pass', 'pin']),
     id: col(['id', 'userid', 'baid']), name: col(['name', 'fullname', 'baname']), role: col(['role', 'type']),
-    active: col(['active', 'status']), region: col(['region', 'division']) };
+    active: col(['active', 'status']), region: col(['region', 'division']),
+    idFront: col(['idfront']), idBack: col(['idback']), idAt: col(['idupdatedat']) };
   if (c.user < 0 || c.pass < 0) throw new Error('Users tab needs username and password columns.');
   var users = [];
   for (var r = 1; r < values.length; r++) {
@@ -181,9 +220,12 @@ function usersTable_() {
       password: String(row[c.pass]).trim(),
       id: c.id > -1 && row[c.id] !== '' ? String(row[c.id]).trim() : u,
       name: c.name > -1 && row[c.name] !== '' ? String(row[c.name]).trim() : u,
-      role: role.indexOf('admin') > -1 ? 'admin' : role.indexOf('manager') > -1 ? 'manager' : 'ba',
+      role: roleOf_(role),
       active: ['no', 'false', 'inactive', 'blocked', '0'].indexOf(act) < 0,
-      region: c.region > -1 ? String(row[c.region]).trim() : ''
+      region: c.region > -1 ? String(row[c.region]).trim() : '',
+      idFront: c.idFront > -1 ? String(row[c.idFront]).trim() : '',
+      idBack: c.idBack > -1 ? String(row[c.idBack]).trim() : '',
+      idUpdatedAt: c.idAt > -1 ? String(row[c.idAt]).trim() : ''
     });
   }
   return { sheet: sheet, c: c, users: users };
@@ -205,7 +247,10 @@ function findUser_(id) {
   return null;
 }
 
-function publicUser_(u) { return { id: u.id, name: u.name, username: u.username, role: u.role, active: u.active, region: u.region || '' }; }
+function publicUser_(u) {
+  return { id: u.id, name: u.name, username: u.username, role: u.role, active: u.active, region: u.region || '',
+    hasId: !!(u.idFront && u.idBack), idUpdatedAt: u.idUpdatedAt || '' };
+}
 
 /* ---------- divisions ---------- */
 // A manager's `region` in Users is their division. They see only BAs with the
@@ -213,7 +258,7 @@ function publicUser_(u) { return { id: u.id, name: u.name, username: u.username,
 function sameDiv_(a, b) { return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase(); }
 
 function managerScope_(me) {
-  if (me.role !== 'manager' || !String(me.region || '').trim()) return null;
+  if ((me.role !== 'manager' && me.role !== 'rtm') || !String(me.region || '').trim()) return null;
   var ids = {};
   readUsers_().forEach(function (u) { if (u.role === 'ba' && sameDiv_(u.region, me.region)) ids[u.id] = true; });
   return { division: me.region, ids: ids };
@@ -271,7 +316,7 @@ function surveyLogin_(body) {
     tryLock_(3000, function () { upsertPresence_(u, { state: 'online', activity: 'Signed in', location: loc, device: body.device }); });
   }
 
-  return { ok: true, user: { id: u.id, name: u.name, username: u.username, role: u.role, token: makeToken_(u) } };
+  return { ok: true, user: { id: u.id, name: u.name, username: u.username, role: u.role, region: u.region || '', hasId: !!(u.idFront && u.idBack), token: makeToken_(u) } };
 }
 
 /* ---------- heartbeat ---------- */
@@ -287,7 +332,7 @@ function surveyPing_(body) {
   });
   if (body.state === 'offline') return { ok: true };
   // Piggy-back the bell and the outlet list version so the phone needs no extra calls
-  return { ok: true, notes: notesFor_(u), outletsVersion: outletsVersion_(), packVersion: nationalVersion_() };
+  return { ok: true, notes: notesFor_(u), outletsVersion: outletsVersion_(), packVersion: nationalVersion_(), questionsVersion: questionsVersion_() };
 }
 
 function surveyFlag_(body) {
@@ -325,7 +370,8 @@ function appendTrack_(u, loc, activity) {
 
 function surveyNotifications_(body) {
   var u = requireUser_(body.token);
-  return { ok: true, notes: notesFor_(u) };
+  // hasId tells a BE's phone whether the ID card photos are on file
+  return { ok: true, notes: notesFor_(u), hasId: !!(u.idFront && u.idBack) };
 }
 
 var FLAG_TEXT = { devtools: 'Developer tools detected', 'location-off': 'Location switched off', 'out-of-range': 'Survey away from outlet' };
@@ -334,13 +380,13 @@ function notesFor_(u) {
   var since = new Date(Date.now() - 30 * 864e5).toISOString();
   var notes = readRows_(NOTICES_SHEET, 400).filter(function (n) {
     var tg = String(n.target);
-    return String(n.date) >= since && (tg === 'all' || tg === u.role || tg === 'user:' + u.id);
+    return String(n.date) >= since && (tg === 'all' || tg === u.role || (tg === 'manager' && MANAGER_ROLES.indexOf(u.role) > -1) || tg === 'user:' + u.id);
   }).map(function (n) {
     return { id: String(n.id), date: String(n.date), kind: String(n.kind || 'notice'), title: String(n.title), body: String(n.body || ''), from: String(n.fromName || '') };
   });
-  if (u.role === 'manager' || u.role === 'admin') {
+  if (MANAGER_ROLES.indexOf(u.role) > -1 || u.role === 'admin') {
     var fSince = new Date(Date.now() - 14 * 864e5).toISOString();
-    var scope = u.role === 'manager' ? managerScope_(findUser_(u.id) || u) : null;
+    var scope = u.role === 'manager' || u.role === 'rtm' ? managerScope_(findUser_(u.id) || u) : null;
     readRows_(FLAGS_SHEET, 300).forEach(function (f) {
       if (String(f.status) === 'resolved' || String(f.date) < fSince) return;
       if (scope && !scope.ids[String(f.baId)]) return;
@@ -412,7 +458,7 @@ function nationalLookup_(id) {
     return -1;
   };
   var c = { id: col(['id', 'outletid', 'accountid']), name: col(['account', 'outletname', 'accountname', 'name']),
-    division: col(['division']), agent: col(['agent']), parent: col(['parentterritory']), territory: col(['territory']) };
+    division: col(['division']), agent: col(['agent']), parent: col(['parentterritory']), territory: col(['territory', 'salesterritory']), area: col(['area']) };
   if (c.id < 0) return null;
 
   var found = sheet.getRange(2, c.id + 1, sheet.getLastRow() - 1, 1)
@@ -422,7 +468,7 @@ function nationalLookup_(id) {
     var row = sheet.getRange(found.getRow(), 1, 1, head.length).getValues()[0];
     var at = function (i) { return i < 0 ? '' : String(row[i]).trim(); };
     out = { outletId: id, outletName: at(c.name), division: at(c.division), agent: at(c.agent),
-      parentTerritory: at(c.parent), territory: at(c.territory) };
+      parentTerritory: at(c.parent), territory: at(c.territory), area: at(c.area) };
   }
   cache.put('nat_' + id, out ? JSON.stringify(out) : '-', 21600);
   return out;
@@ -455,7 +501,7 @@ function surveyOutletPack_(body) {
   var head = values[0].map(function (h) { return String(h).trim().toLowerCase().replace(/[\s_]/g, ''); });
   var at = function (names) { for (var i = 0; i < names.length; i++) { var x = head.indexOf(names[i]); if (x > -1) return x; } return -1; };
   var c = { id: at(['id', 'outletid', 'accountid']), name: at(['account', 'outletname', 'accountname', 'name']),
-    division: at(['division']), agent: at(['agent']), parent: at(['parentterritory']), territory: at(['territory']) };
+    division: at(['division']), agent: at(['agent']), parent: at(['parentterritory']), territory: at(['territory', 'salesterritory']), area: at(['area']) };
   if (c.id < 0) return { ok: true, version: key, division: '', dict: [], rows: [] };
 
   var mine = region && c.division > -1 && values.some(function (r, i) { return i > 0 && String(r[c.division]).trim().toLowerCase() === region; });
@@ -472,7 +518,7 @@ function surveyOutletPack_(body) {
     var id = normId_(row[c.id]);
     if (!id) continue;
     if (mine && String(row[c.division]).trim().toLowerCase() !== region) continue;
-    rows.push([id, String(cell(row, c.name)).trim(), ref(cell(row, c.division)), ref(cell(row, c.agent)), ref(cell(row, c.parent)), ref(cell(row, c.territory))]);
+    rows.push([id, String(cell(row, c.name)).trim(), ref(cell(row, c.division)), ref(cell(row, c.agent)), ref(cell(row, c.parent)), ref(cell(row, c.territory)), ref(cell(row, c.area))]);
   }
   return { ok: true, version: key, division: mine ? u.region : '', dict: dict, rows: rows };
 }
@@ -488,7 +534,7 @@ function findOutlet_(id) {
   if (n) return n;
   var o = activeOutletMap_()[normId_(id)];
   if (!o) return null;
-  return { outletId: normId_(id), outletName: String(o.outletName).replace(/^'/, ''), division: '', agent: '', parentTerritory: '', territory: '' };
+  return { outletId: normId_(id), outletName: String(o.outletName).replace(/^'/, ''), division: '', agent: '', parentTerritory: '', territory: '', area: '' };
 }
 
 function surveyLookupOutlet_(body) {
@@ -501,7 +547,7 @@ function surveyLookupOutlet_(body) {
 }
 
 function surveyRequestOutlet_(body) {
-  var u = requireUser_(body.token, ['ba', 'manager', 'admin']);
+  var u = requireUser_(body.token, ROLES);
   var name = String(body.outletName || '').trim();
   var id = normId_(body.outletId);
   if (!name) return { ok: false, message: 'Enter the outlet name.' };
@@ -590,7 +636,7 @@ function surveyImportOutlets_(body) {
     });
     if (fresh.length) {
       var start = sheet.getLastRow() + 1;
-      headers.forEach(function (h, i) { if (TEXT_COLS.indexOf(h) > -1) sheet.getRange(start, i + 1, fresh.length, 1).setNumberFormat('@'); });
+      headers.forEach(function (h, i) { if (textCol_(h)) sheet.getRange(start, i + 1, fresh.length, 1).setNumberFormat('@'); });
       sheet.getRange(start, 1, fresh.length, headers.length).setValues(fresh);
     }
     bumpOutlets_();
@@ -617,38 +663,44 @@ function surveyAddSurvey_(body) {
   if (!info && (nationalExists_() || Object.keys(master).length)) {
     return { ok: false, message: 'Outlet ID ' + outletId + ' is not in the outlet data.' };
   }
-  info = info || { outletName: String(s.outletName || ''), division: '', agent: '', parentTerritory: '', territory: '' };
+  info = info || { outletName: String(s.outletName || ''), division: '', agent: '', parentTerritory: '', territory: '', area: '' };
   var outletName = info.outletName;
   var start = s.startLocation || {};
 
-  var ranks = s.ranks || {};
-  var crates = s.crates || {};
   var loc = s.location || {};
   var row = {
     id: s.id || ('SRV-' + Date.now() + '-' + Utilities.getUuid().slice(0, 6).toUpperCase()),
     date: s.date || now_(),
     baId: s.baId, baName: s.baName || '',
-    outletId: outletId, outletName: outletName,
+    outletId: outletId, outletName: outletName, area: info.area || String(s.area || ''),
+    skipped: String(s.skipped || '').slice(0, 120),
     division: info.division, agent: info.agent, parentTerritory: info.parentTerritory, territory: info.territory,
     startedAt: s.startedAt || '', startLat: num_(start.lat), startLng: num_(start.lng), startAccuracy: num_(start.accuracy),
-    otherBrandName: s.otherBrandName || '',
-    reason: s.reason || '', reasonOther: s.reasonOther || '',
     lat: num_(loc.lat), lng: num_(loc.lng), accuracy: num_(loc.accuracy), distanceM: ''
   };
   // How far the phone was from the outlet's coordinates when the survey was sent
   if (outlet && coord_(outlet.lat, 90) !== '' && coord_(outlet.lng, 180) !== '' && row.lat !== '' && row.lng !== '') {
     row.distanceM = Math.round(distanceM_(row.lat, row.lng, Number(outlet.lat), Number(outlet.lng)));
   }
-  // posm: Yes / No. Each piece: 1 seen, 0 not seen, blank when not asked
-  var posmItems = s.posmItems || [];
-  row.posm = s.hasPosm === true ? 'Yes' : s.hasPosm === false ? 'No' : '';
-  POSM_ITEMS.forEach(function (k) {
-    row['posm' + k] = row.posm === '' ? '' : (s.hasPosm === true && posmItems.indexOf(k) > -1 ? 1 : 0);
-  });
-  SURVEY_BRANDS.forEach(function (b) {
-    row['rank' + b] = ranks[b] == null ? '' : Number(ranks[b]);     // blank = not sold, never 0
-    row['crates' + b] = crates[b] == null ? '' : Number(crates[b]); // blank = unknown, never 0
-  });
+  if (s.answers) {
+    // Answers: numbers stay numbers, the rest is text. Blank = not asked or not answered.
+    var answers = s.answers;
+    var types = customTypes_();
+    ANSWER_KEYS.concat(Object.keys(types)).forEach(function (k) {
+      var v = answers[k];
+      if (v == null || v === '') { row[k] = ''; return; }
+      row[k] = NUMBER_ANSWER.test(k) || types[k] === 'number' ? num_(v) : String(v).slice(0, 500);
+    });
+  } else {
+    // A survey queued on a phone that still runs the older app version
+    var ranks = s.ranks || {}, crates = s.crates || {}, posmItems = s.posmItems || [];
+    row.posm = s.hasPosm === true ? 'Yes' : s.hasPosm === false ? 'No' : '';
+    POSM_ITEMS.forEach(function (k) { row['posm' + k] = row.posm === '' ? '' : (s.hasPosm === true && posmItems.indexOf(k) > -1 ? 1 : 0); });
+    SURVEY_BRANDS.forEach(function (b) {
+      row['rank' + b] = ranks[b] == null ? '' : Number(ranks[b]);
+      row['crates' + b] = crates[b] == null ? '' : Number(crates[b]);
+    });
+  }
 
   var duplicate = false;
   withLock_(function () {
@@ -669,7 +721,7 @@ function surveyAddSurvey_(body) {
 /* ---------- manager ---------- */
 
 function surveyManagerData_(body) {
-  var me = requireUser_(body.token, ['manager', 'admin']);
+  var me = requireUser_(body.token, MANAGER_ROLES.concat(['admin']));
   var from = body.from ? String(body.from) : '';
   var trackFrom = body.trackFrom ? String(body.trackFrom) : new Date(Date.now() - 24 * 3600 * 1000).toISOString();
   var scope = managerScope_(me);
@@ -725,7 +777,7 @@ function surveySaveUser_(body) {
   var role = ROLES.indexOf(u.role) > -1 ? u.role : 'ba';
   var active = u.active !== false;
   var password = String(u.password || '').trim();
-  var region = String(u.region || '').trim();
+  var region = role === 'national' || role === 'admin' ? '' : String(u.region || '').trim();
   if (!username || !name) return { ok: false, message: 'Name and username are required.' };
   if (/\s/.test(username)) return { ok: false, message: 'Usernames cannot contain spaces.' };
 
@@ -758,8 +810,8 @@ function surveySaveUser_(body) {
     put(t.c.user, username);
     put(t.c.id, id);
     put(t.c.name, name);
-    // Leave the role cell exactly as typed unless the admin changed the role. BA is written blank.
-    if (!editing || editing.role !== role) put(t.c.role, role === 'ba' ? '' : role);
+    // Leave the role cell exactly as typed unless the admin changed the role
+    if (!editing || editing.role !== role) put(t.c.role, ROLE_WORD[role]);
     put(t.c.active, active ? 'yes' : 'no');
     put(t.c.region, region);
     if (password) put(t.c.pass, password);
@@ -770,7 +822,7 @@ function surveySaveUser_(body) {
 }
 
 function surveyResolveFlag_(body) {
-  var me = requireUser_(body.token, ['manager', 'admin']);
+  var me = requireUser_(body.token, MANAGER_ROLES.concat(['admin']));
   var done = false;
   withLock_(function () {
     done = updateWhere_(sheet_(FLAGS_SHEET), 'id', String(body.id), { status: 'resolved', resolvedBy: me.name, resolvedAt: now_() });
@@ -784,6 +836,167 @@ function surveySendNotice_(body) {
   if (['all', 'ba', 'manager', 'admin'].indexOf(target) < 0 && target.indexOf('user:') !== 0) return { ok: false, message: 'Pick who should get it.' };
   if (!String(body.title || '').trim()) return { ok: false, message: 'Add a title.' };
   withLock_(function () { addNotice_(me, target, 'notice', String(body.title).trim(), String(body.body || '').trim()); });
+  return { ok: true };
+}
+
+/* ---------- BE ID card photos ---------- */
+// Photos are kept in a private Drive folder owned by the script owner.
+// The Users tab only stores the Drive file IDs. Only admins can view them.
+function idFolder_() {
+  var props = PropertiesService.getScriptProperties();
+  var fid = props.getProperty('ID_FOLDER');
+  if (fid) {
+    try { var f = DriveApp.getFolderById(fid); if (!f.isTrashed()) return f; } catch (e) { /* gone, make a new one */ }
+  }
+  var folder = DriveApp.createFolder('Habesha Survey ID photos');
+  props.setProperty('ID_FOLDER', folder.getId());
+  return folder;
+}
+
+function photoBlob_(dataUrl, name) {
+  var m = /^data:(image\/(jpeg|png|webp));base64,(.+)$/.exec(String(dataUrl || ''));
+  if (!m) throw new Error('The photo could not be read. Take it again.');
+  if (m[3].length > 6000000) throw new Error('The photo is too big. Take it again.');
+  return Utilities.newBlob(Utilities.base64Decode(m[3]), m[1], name + (m[2] === 'png' ? '.png' : '.jpg'));
+}
+
+function surveySaveIdPhotos_(body) {
+  var me = requireUser_(body.token, ROLES);
+  var stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd-HHmm');
+  var safe = String(me.id).replace(/[^A-Za-z0-9_-]/g, '_');
+  var front = photoBlob_(body.front, safe + '_front_' + stamp);
+  var back = photoBlob_(body.back, safe + '_back_' + stamp);
+  var folder = idFolder_();
+  var fFile = folder.createFile(front), bFile = folder.createFile(back);
+  var old = [];
+  var at = new Date().toISOString();
+  withLock_(function () {
+    var t = usersTable_();
+    var need = [['idFront', 'idFront'], ['idBack', 'idBack'], ['idAt', 'idUpdatedAt']].filter(function (p) { return t.c[p[0]] < 0; });
+    if (need.length) {
+      t.sheet.getRange(1, t.sheet.getLastColumn() + 1, 1, need.length).setValues([need.map(function (p) { return p[1]; })]).setFontWeight('bold');
+      t = usersTable_();
+    }
+    var u = t.users.filter(function (x) { return x.id === me.id; })[0];
+    if (!u) throw new Error('Your user was not found.');
+    old = [u.idFront, u.idBack].filter(String);
+    [[t.c.idFront, fFile.getId()], [t.c.idBack, bFile.getId()], [t.c.idAt, at]].forEach(function (p) {
+      var cell = t.sheet.getRange(u.row, p[0] + 1);
+      cell.setNumberFormat('@');
+      cell.setValue(p[1]);
+    });
+    clearUsersCache_();
+  });
+  // Old photos go to the bin once the new ones are saved
+  old.forEach(function (id) { try { DriveApp.getFileById(id).setTrashed(true); } catch (e) { /* already gone */ } });
+  return { ok: true, idUpdatedAt: at };
+}
+
+function surveyIdPhotos_(body) {
+  requireUser_(body.token, ['admin']);
+  var u = usersTable_().users.filter(function (x) { return x.id === String(body.userId || ''); })[0];
+  if (!u) return { ok: false, message: 'User not found.' };
+  if (!u.idFront && !u.idBack) return { ok: true, front: '', back: '', updatedAt: '' };
+  var asUrl = function (id) {
+    if (!id) return '';
+    try {
+      var b = DriveApp.getFileById(id).getBlob();
+      return 'data:' + b.getContentType() + ';base64,' + Utilities.base64Encode(b.getBytes());
+    } catch (e) { return ''; }
+  };
+  return { ok: true, front: asUrl(u.idFront), back: asUrl(u.idBack), updatedAt: u.idUpdatedAt };
+}
+
+/* ---------- questions the admin changes from the app ---------- */
+// One row per question the admin touched. `spec` is the question in plain data
+// (wording, answers, follow-up boxes, number boxes, rating rows, groups,
+// condition); the app explains each part in src/questionnaire.js. A built-in
+// key holds only what changed; an x_ key is a question the admin built.
+// `columns` lists the Surveys columns the question needs beyond the built-in
+// ones; they are added at the end of the Surveys tab and never removed.
+// Rows keyed _order_<section> hold the order of that section.
+
+var SECTION_IDS = ['brands', 'visibility'];
+
+function questionsVersion_() {
+  return PropertiesService.getScriptProperties().getProperty('QUESTIONS_VERSION') || '0';
+}
+
+function parseJson_(v, fallback) {
+  if (v == null || String(v).trim() === '') return fallback;
+  try { return JSON.parse(String(v)); } catch (e) { return fallback; }
+}
+
+var question_rows_ = null;
+function questionRows_() {
+  if (question_rows_) return question_rows_;
+  var yes = function (v) { return ['yes', 'true', '1'].indexOf(String(v).trim().toLowerCase()) > -1; };
+  var list = function (v) { return String(v || '').split(/\n|\|/).map(function (x) { return x.trim(); }).filter(String); };
+  question_rows_ = readRows_(QUESTIONS_SHEET, 0).filter(function (r) { return String(r.key).trim(); }).map(function (r) {
+    var row = {
+      key: String(r.key).trim(), section: String(r.section || '').trim(), after: String(r.after || '').trim(),
+      spec: parseJson_(r.spec, null), columns: parseJson_(r.columns, []),
+      active: String(r.active).trim() === '' ? true : yes(r.active),
+      updatedAt: String(r.updatedAt || ''), updatedBy: String(r.updatedBy || '')
+    };
+    // Rows from the first version of the editor, before `spec`
+    if (!row.spec && r.type) {
+      row.type = String(r.type).trim(); row.q = String(r.q || '').trim(); row.hint = String(r.hint || '').trim();
+      row.options = list(r.options); row.unit = String(r.unit || '').trim(); row.required = yes(r.required);
+      row.groups = list(String(r.groups || '').replace(/,/g, '|'));
+      if (row.key.indexOf('x_') === 0) row.columns = [{ key: row.key, number: row.type === 'number' }];
+    }
+    return row;
+  });
+  return question_rows_;
+}
+
+// Added answer columns and their type ('number' or 'text'), in the order they were added
+function customTypes_() {
+  var out = {};
+  questionRows_().forEach(function (r) {
+    (r.columns || []).forEach(function (c) {
+      var k = String(c && c.key || '');
+      if (/^[A-Za-z]\w{2,60}$/.test(k) && ANSWER_KEYS.indexOf(k) < 0 && SURVEY_HEADERS.indexOf(k) < 0) out[k] = c.number ? 'number' : 'text';
+    });
+  });
+  return out;
+}
+
+function surveyQuestionnaire_(body) {
+  requireUser_(body.token);
+  var version = questionsVersion_();
+  if (body.version && String(body.version) === version) return { ok: true, same: true, version: version };
+  return { ok: true, version: version, rows: questionRows_() };
+}
+
+// Saves one question (body.question) or several (body.questions) in one go
+function surveySaveQuestion_(body) {
+  var me = requireUser_(body.token, ['admin']);
+  var items = body.questions || (body.question ? [body.question] : []);
+  if (!items.length) return { ok: false, message: 'Nothing to save.' };
+  var rows = [];
+  for (var i = 0; i < items.length; i++) {
+    var q = items[i] || {};
+    var key = String(q.key || '').trim();
+    if (!/^(x_[A-Za-z0-9]{3,16}|_order_[a-z]+|[a-z]_[A-Za-z]{2,30}|posm)$/.test(key)) return { ok: false, message: 'Question key ' + key + ' is not valid.' };
+    var section = key.indexOf('_order_') === 0 ? key.slice(7) : String(q.section || '').trim();
+    if (SECTION_IDS.indexOf(section) < 0) return { ok: false, message: 'Pick a section.' };
+    var spec = JSON.stringify(q.spec || {});
+    if (spec.length > 45000) return { ok: false, message: 'That question is too long to save.' };
+    var cols = (q.columns || []).filter(function (c) { var k = String(c && c.key || ''); return /^[A-Za-z]\w{2,60}$/.test(k) && ANSWER_KEYS.indexOf(k) < 0 && SURVEY_HEADERS.indexOf(k) < 0; })
+      .map(function (c) { return { key: String(c.key), number: !!c.number }; });
+    rows.push({ key: key, section: section, after: String(q.after || '').slice(0, 40), spec: spec, columns: JSON.stringify(cols),
+      active: q.active === false ? 'no' : 'yes', updatedAt: now_(), updatedBy: me.name });
+  }
+  withLock_(function () {
+    var sheet = sheet_(QUESTIONS_SHEET);
+    rows.forEach(function (row) { if (!updateWhere_(sheet, 'key', row.key, row)) appendByHeader_(sheet, row); });
+    question_rows_ = null;
+    // New answer columns go into the Surveys tab straight away
+    sheet_(SURVEY_SHEET);
+    PropertiesService.getScriptProperties().setProperty('QUESTIONS_VERSION', String(Date.now()));
+  });
   return { ok: true };
 }
 
@@ -807,10 +1020,14 @@ function readRows_(name, tail) {
 function sheet_(name) {
   var ss = ss_();
   var sheet = ss.getSheetByName(name) || ss.insertSheet(name);
-  var want = SHEET_HEADERS[name];
+  var want = name === SURVEY_SHEET ? SURVEY_HEADERS.concat(Object.keys(customTypes_())) : SHEET_HEADERS[name];
   if (sheet.getLastRow() === 0) {
     sheet.getRange(1, 1, 1, want.length).setValues([want]).setFontWeight('bold');
     sheet.setFrozenRows(1);
+  } else if (sheet.getLastRow() === 1 && headers_(sheet).join('|') !== want.join('|')) {
+    // Only a header row and no data yet: lay the columns out fresh, in order
+    sheet.getRange(1, 1, 1, sheet.getMaxColumns()).clearContent();
+    sheet.getRange(1, 1, 1, want.length).setValues([want]).setFontWeight('bold');
   } else {
     // Add any new columns at the end. Existing columns are never moved or renamed.
     var have = headers_(sheet);
@@ -838,7 +1055,7 @@ function updateWhere_(sheet, header, value, obj) {
   headers_(sheet).forEach(function (h, i) {
     if (!Object.prototype.hasOwnProperty.call(obj, h)) return;
     var cell = sheet.getRange(r, i + 1);
-    if (TEXT_COLS.indexOf(h) > -1) cell.setNumberFormat('@');
+    if (textCol_(h)) cell.setNumberFormat('@');
     cell.setValue(safe_(obj[h]));
   });
   return true;
@@ -850,7 +1067,7 @@ function appendByHeader_(sheet, obj) {
   var headers = headers_(sheet);
   var values = headers.map(function (h) { return Object.prototype.hasOwnProperty.call(obj, h) ? safe_(obj[h]) : ''; });
   var r = sheet.getLastRow() + 1;
-  headers.forEach(function (h, i) { if (TEXT_COLS.indexOf(h) > -1) sheet.getRange(r, i + 1).setNumberFormat('@'); });
+  headers.forEach(function (h, i) { if (textCol_(h)) sheet.getRange(r, i + 1).setNumberFormat('@'); });
   sheet.getRange(r, 1, 1, headers.length).setValues([values]);
 }
 
@@ -887,7 +1104,7 @@ function appendFast_(sheet, obj) {
   var values = headers.map(function (h) {
     if (!Object.prototype.hasOwnProperty.call(obj, h)) return '';
     var v = safe_(obj[h]);
-    return TEXT_COLS.indexOf(h) > -1 && typeof v === 'string' && v !== '' && v.charAt(0) !== "'" ? "'" + v : v;
+    return textCol_(h) && typeof v === 'string' && v !== '' && v.charAt(0) !== "'" ? "'" + v : v;
   });
   sheet.appendRow(values);
 }
@@ -1010,5 +1227,5 @@ function surveyMelaSession_(body) {
     appendTrack_(u, loc, 'Signed in');
     tryLock_(3000, function () { upsertPresence_(u, { state: 'online', activity: 'Signed in', location: loc, device: body.device }); });
   }
-  return { ok: true, user: { id: u.id, name: u.name, username: u.username, role: u.role, token: makeToken_(u) } };
+  return { ok: true, user: { id: u.id, name: u.name, username: u.username, role: u.role, region: u.region || '', hasId: !!(u.idFront && u.idBack), token: makeToken_(u) } };
 }

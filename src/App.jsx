@@ -61,7 +61,7 @@ export default function App() {
           <Route path="/admin/login" element={<Navigate to="/login" replace />} />
           <Route path="/" element={<RequireRole roles={['ba']}><BaShell><Home /></BaShell></RequireRole>} />
           <Route path="/survey" element={<RequireRole roles={['ba']}><BaShell><Survey /></BaShell></RequireRole>} />
-          <Route path="/manager" element={<RequireRole roles={['manager', 'admin']}><Manager /></RequireRole>} />
+          <Route path="/manager" element={<RequireRole roles={['rtm', 'manager', 'national', 'admin']}><Manager /></RequireRole>} />
           <Route path="/admin" element={<RequireRole roles={['admin']}><Admin /></RequireRole>} />
           <Route path="*" element={<Navigate to={homeFor(getUser())} replace />} />
         </Routes>

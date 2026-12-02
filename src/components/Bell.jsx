@@ -72,12 +72,12 @@ export default function Bell({ onOpenItem }) {
         className={`bell relative w-11 h-11 rounded-full flex items-center justify-center text-paper hover:bg-paper/10 ${open ? 'bg-paper/10' : ''}`}
         aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`}
       >
-        <svg key={ring} className={ring ? 'anim-ring' : ''} width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <svg key={"r" + ring} className={ring ? 'anim-ring' : ''} width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
           <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
         </svg>
         {unread > 0 && (
-          <span key={unread} className="anim-pop absolute top-1 right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-gold text-ink text-[11px] font-bold leading-[18px] text-center ring-2 ring-ink">
+          <span key={"u" + unread} className="anim-pop absolute top-1 right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-gold text-ink text-[11px] font-bold leading-[18px] text-center ring-2 ring-ink">
             {unread > 99 ? '99+' : unread}
           </span>
         )}

@@ -1,6 +1,6 @@
 import { getUser } from './storage'
 
-// Bell contents. Server notes come with pings (BA), managerData (manager) or
+// Bell contents. Server notes come with pings (BE), managerData (manager) or
 // adminData (admin). Local notes are things only this phone knows, such as
 // uploads finishing. Read state is kept per user on the device.
 let server = []
